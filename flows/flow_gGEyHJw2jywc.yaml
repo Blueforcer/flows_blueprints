@@ -1,0 +1,504 @@
+blueprint:
+  name: "📰 RSS Headlines → AWTRIX NG + Alexa + Lights (📚 multi-feed + ⏰ chime pre-alert)"
+  author: vendo232
+  domain: automation
+  homeassistant:
+    min_version: "2024.6.0"
+  description: >
+    ## 📰 RSS Headlines to AWTRIX NG
+
+    Every new item from **one or more RSS feeds** is sent as a scrolling headline to one or more
+    **AWTRIX NG** clocks over MQTT. You can also play an Alexa chime or spoken
+    announcement, play a melody on the clock, flash WLED lights and set quiet hours.
+
+
+    ---
+
+    ### ✅ Setup required before you use this blueprint
+
+    **1️⃣ 📡 Feedreader integration**
+    Go to *Settings → Devices & services → Add integration → Feedreader* and add
+    **each** feed, for example `https://feeds.bbci.co.uk/news/world/rss.xml`.
+    📚 Add one Feedreader entry per feed, then list every URL in this blueprint.
+    ⚠️ Each URL must **exactly match** the configured URL, including `https://`
+    and any trailing `/`. Copy it from the Feedreader entry to be safe.
+
+
+    **2️⃣ 📨 MQTT broker and integration**
+    Install a broker, such as the *Mosquitto broker* add-on, and add the
+    **MQTT** integration in Home Assistant.
+
+
+    **3️⃣ 🕹️ Enable MQTT on each AWTRIX NG clock**
+    Open the clock web UI → **System** tab → **MQTT** section. Turn MQTT on,
+    enter the broker host and port, and choose a **prefix** such as `awtrixNG`.
+    🔁 **Reboot the clock**, because it reads MQTT settings only at start-up.
+    ℹ️ AWTRIX NG listens on `<prefix>/cmd/notify`, not on the AWTRIX 3
+    `<prefix>/notify` topic.
+
+
+    **4️⃣ 🖼️ Icon available on the clock** *(optional)*
+    The icon ID or name must exist on the clock. You can add icons from the
+    AWTRIX Hub. Leave the field empty if you do not want an icon.
+
+
+    **5️⃣ 🗣️ Alexa Media Player** *(optional)*
+    Install **Alexa Media Player** through HACS to use chimes and announcements.
+
+
+    **6️⃣ 💡 WLED** *(optional)*
+    Add the WLED integration if you want a light or preset effect.
+
+
+    **7️⃣ 📝 Text helper** *(optional)*
+    Create an *Input text* helper, for example `input_text.newsitem_title`,
+    with a maximum length of **255** to keep the latest headline.
+
+
+    ---
+
+    ⏰ **Chime pre-alert** — Set a *chime lead time* to hear the Alexa chime and
+    the AWTRIX melody **first**. The headline appears after that many seconds,
+    so you have time to look at the clock. Set it to 0 to play the sound together
+    with the headline.
+
+
+    🧪 **Troubleshooting tip** — Subscribe to `<prefix>/cmd/#` in
+    *Settings → MQTT → Configure → Listen to a topic*. A valid notification
+    returns `{"ok":true}` on `<prefix>/cmd/notify/result`.
+
+  input:
+    # ───────────────────────────── 📡 FEED ─────────────────────────────
+    feed_section:
+      name: "📡 RSS feed"
+      icon: mdi:rss
+      input:
+        feed_urls:
+          name: "📚 Feed URLs"
+          description: >
+            Add one entry per feed (use ➕ to add more). Each URL must exactly match
+            a feed configured in the Feedreader integration.
+            🏷️ Optional per-feed label — add ` | Label` after the URL, for example
+            `https://feeds.bbci.co.uk/news/world/rss.xml | BBC: `
+          default:
+            - "https://feeds.bbci.co.uk/news/world/rss.xml | BBC: "
+          selector:
+            text:
+              multiple: true
+        title_prefix:
+          name: "🏷️ Default headline prefix"
+          description: "Used for feeds without their own ` | Label`. Leave empty for no prefix."
+          default: ""
+          selector:
+            text: {}
+        headline_helper:
+          name: "📝 Store headline in an Input text helper (optional)"
+          description: "The latest headline is saved here. Leave empty to skip."
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: input_text
+        start_delay:
+          name: "⏳ Delay before notifying"
+          description: "Wait time after the RSS event, in seconds."
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+    # ─────────────────────────── 🕹️ AWTRIX NG ──────────────────────────
+    awtrix_section:
+      name: "🕹️ AWTRIX NG display"
+      icon: mdi:dots-grid
+      input:
+        awtrix_enabled:
+          name: "✅ Send headline to AWTRIX NG"
+          default: true
+          selector:
+            boolean: {}
+        awtrix_prefixes:
+          name: "📨 MQTT prefixes"
+          description: >
+            One entry per clock. Use the **MQTT prefix** set on the clock, such as
+            `awtrixNG`. Do not add `/cmd/notify`.
+          default:
+            - awtrixNG
+          selector:
+            text:
+              multiple: true
+        awtrix_icon:
+          name: "🖼️ Icon"
+          description: "Icon ID or name stored on the clock. Leave empty for no icon."
+          default: "1364"
+          selector:
+            text: {}
+        awtrix_color:
+          name: "🎨 Text color"
+          default: [255, 255, 255]
+          selector:
+            color_rgb: {}
+        awtrix_repeat:
+          name: "🔁 Scroll repeats"
+          description: "How many times the headline scrolls across the display."
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 10
+              mode: slider
+        awtrix_duration:
+          name: "⏱️ Maximum display time"
+          description: "Set to 0 to let the scroll repeats decide."
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+        awtrix_keep_case:
+          name: "🔡 Keep upper and lower case"
+          description: "AWTRIX NG shows text in capitals by default. Turn this on to keep the original case."
+          default: true
+          selector:
+            boolean: {}
+        awtrix_sound_enabled:
+          name: "🔔 Play a melody on the clock"
+          default: true
+          selector:
+            boolean: {}
+        awtrix_rtttl:
+          name: "🎵 Melody (RTTTL)"
+          description: "A short RTTTL melody that plays with the notification."
+          default: "news:d=16,o=6,b=180:c,e,g,c7"
+          selector:
+            text: {}
+
+    # ───────────────────────────── 🗣️ ALEXA ────────────────────────────
+    alexa_section:
+      name: "🗣️ Alexa (Alexa Media Player)"
+      icon: mdi:amazon-alexa
+      collapsed: true
+      input:
+        alexa_players:
+          name: "🔊 Echo devices"
+          description: "Leave empty to skip Alexa."
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - integration: alexa_media
+                  domain: media_player
+        alexa_chime_enabled:
+          name: "🛎️ Play a chime"
+          default: true
+          selector:
+            boolean: {}
+        alexa_sound:
+          name: "🎶 Alexa sound ID"
+          default: "amzn_sfx_doorbell_chime_01"
+          selector:
+            text: {}
+        alexa_announce_enabled:
+          name: "📢 Read the headline aloud"
+          default: false
+          selector:
+            boolean: {}
+        alexa_announce_intro:
+          name: "🎙️ Announcement intro"
+          default: "News update."
+          selector:
+            text: {}
+
+    # ───────────────────────────── 💡 LIGHTS ───────────────────────────
+    light_section:
+      name: "💡 Lights and WLED"
+      icon: mdi:led-strip-variant
+      collapsed: true
+      input:
+        lights:
+          name: "💡 Lights to turn on"
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+        wled_preset_select:
+          name: "🌈 WLED preset select entity"
+          description: "For example `select.wled_bin_preset`. Leave empty to skip."
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: select
+        wled_preset_option:
+          name: "🎛️ Preset name"
+          description: "Must match an option of the select entity, for example `p4`."
+          default: ""
+          selector:
+            text: {}
+
+    # ─────────────────────────── ⏰ CHIME TIMING ───────────────────────
+    timing_section:
+      name: "⏰ Chime pre-alert timing"
+      icon: mdi:bell-ring
+      input:
+        chime_lead_time:
+          name: "⏰ Chime lead time"
+          description: >
+            Seconds between the chime (Alexa + AWTRIX melody) and the headline on the
+            display. Use **0** to play the AWTRIX melody together with the headline.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: s
+              mode: slider
+        awtrix_chime_before:
+          name: "🔔 Play the AWTRIX melody as a pre-alert"
+          description: "Turn off to keep the AWTRIX melody with the headline and use only the Alexa chime as the pre-alert."
+          default: true
+          selector:
+            boolean: {}
+
+    # ─────────────────────────── 🌙 QUIET HOURS ────────────────────────
+    quiet_section:
+      name: "🌙 Quiet hours"
+      icon: mdi:weather-night
+      collapsed: true
+      input:
+        quiet_enabled:
+          name: "🤫 Mute sounds during quiet hours"
+          description: "The headline still appears on the clock, but melodies, chimes and announcements are muted."
+          default: false
+          selector:
+            boolean: {}
+        quiet_start:
+          name: "🌜 Quiet hours start"
+          default: "22:00:00"
+          selector:
+            time: {}
+        quiet_end:
+          name: "🌞 Quiet hours end"
+          default: "07:00:00"
+          selector:
+            time: {}
+
+# ─────────────────────────────── ⚙️ LOGIC ───────────────────────────────
+mode: queued
+max: 10
+max_exceeded: silent
+
+# 📚 Listens to every Feedreader event; the condition below keeps only the selected feeds
+triggers:
+  - trigger: event
+    event_type: feedreader
+
+variables:
+  feed_urls: !input feed_urls
+  event_feed_url: "{{ (trigger.event.data.feed_url | default('')) | trim }}"
+
+  # 📚 Find the matching "URL | Label" entry → {'found': bool, 'label': str|None}
+  feed_match: >-
+    {% set ns = namespace(found=false, label=none) %}
+    {% for line in feed_urls %}
+      {% set parts = (line | string).split('|', 1) %}
+      {% if not ns.found and event_feed_url | length > 0
+            and (parts[0] | trim | lower) == (event_feed_url | lower) %}
+        {% set ns.found = true %}
+        {% if parts | length > 1 %}{% set ns.label = parts[1] | trim %}{% endif %}
+      {% endif %}
+    {% endfor %}
+    {{ {'found': ns.found, 'label': ns.label} }}
+  title_prefix: !input title_prefix
+  headline_helper: !input headline_helper
+  start_delay: !input start_delay
+  awtrix_enabled: !input awtrix_enabled
+  awtrix_prefixes: !input awtrix_prefixes
+  awtrix_icon: !input awtrix_icon
+  awtrix_color: !input awtrix_color
+  awtrix_repeat: !input awtrix_repeat
+  awtrix_duration: !input awtrix_duration
+  awtrix_keep_case: !input awtrix_keep_case
+  awtrix_sound_enabled: !input awtrix_sound_enabled
+  awtrix_rtttl: !input awtrix_rtttl
+  alexa_players: !input alexa_players
+  alexa_chime_enabled: !input alexa_chime_enabled
+  alexa_sound: !input alexa_sound
+  alexa_announce_enabled: !input alexa_announce_enabled
+  alexa_announce_intro: !input alexa_announce_intro
+  lights: !input lights
+  wled_preset_select: !input wled_preset_select
+  wled_preset_option: !input wled_preset_option
+  quiet_enabled: !input quiet_enabled
+  quiet_start: !input quiet_start
+  quiet_end: !input quiet_end
+  chime_lead_time: !input chime_lead_time
+  awtrix_chime_before: !input awtrix_chime_before
+
+  # 📰 Clean headline from the feed
+  headline: >-
+    {% set lbl = feed_match.label if feed_match.label is not none else (title_prefix | default('')) %}
+    {% set lbl = lbl ~ ' ' if lbl | length > 0 and not lbl.endswith(' ') else lbl %}
+    {{ (lbl ~ (trigger.event.data.title | default('') | trim))[:250] }}
+
+  # 🌙 Quiet-hours check (supports ranges that cross midnight)
+  in_quiet_hours: >-
+    {% set n = now().strftime('%H:%M:%S') %}
+    {{ quiet_enabled and (
+         (quiet_start <= quiet_end and quiet_start <= n < quiet_end) or
+         (quiet_start > quiet_end and (n >= quiet_start or n < quiet_end))
+       ) }}
+  sounds_allowed: "{{ not in_quiet_hours }}"
+  awtrix_melody_ok: >-
+    {{ awtrix_enabled and awtrix_sound_enabled and sounds_allowed and awtrix_rtttl | trim | length > 0 }}
+  awtrix_pre_chime: "{{ awtrix_melody_ok and awtrix_chime_before and chime_lead_time | int > 0 }}"
+
+  # 🎨 RGB list → #RRGGBB
+  text_color_hex: >-
+    {{ '#%02X%02X%02X' | format(awtrix_color[0] | int, awtrix_color[1] | int, awtrix_color[2] | int) }}
+
+  # 🕹️ AWTRIX NG notification payload (only valid NG keys; NG rejects unknown keys)
+  awtrix_payload: >-
+    {% set ns = namespace(p={'text': headline, 'textColor': text_color_hex, 'repeat': awtrix_repeat | int}) %}
+    {% if awtrix_icon | string | trim | length > 0 %}
+      {% set ns.p = dict(ns.p, icon=(awtrix_icon | string | trim)) %}
+    {% endif %}
+    {% if awtrix_duration | int > 0 %}
+      {% set ns.p = dict(ns.p, durationMs=(awtrix_duration | int) * 1000) %}
+    {% endif %}
+    {% if awtrix_keep_case %}
+      {% set ns.p = dict(ns.p, textCase='asTyped') %}
+    {% endif %}
+    {% if awtrix_melody_ok and not awtrix_pre_chime %}
+      {% set ns.p = dict(ns.p, sound={'rtttl': awtrix_rtttl | trim}) %}
+    {% endif %}
+    {{ ns.p | to_json }}
+
+conditions:
+  # 📚 Only feeds listed in this blueprint
+  - condition: template
+    value_template: "{{ feed_match.found }}"
+  - condition: template
+    value_template: "{{ headline | length > 0 }}"
+
+actions:
+  # 📝 Save the headline
+  - if:
+      - condition: template
+        value_template: "{{ headline_helper | length > 0 }}"
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: !input headline_helper
+        data:
+          value: "{{ headline[:255] }}"
+        continue_on_error: true
+
+  # ⏳ Optional delay
+  - if:
+      - condition: template
+        value_template: "{{ start_delay | int > 0 }}"
+    then:
+      - delay:
+          seconds: "{{ start_delay | int }}"
+
+  # 🛎️ Alexa chime
+  - if:
+      - condition: template
+        value_template: "{{ alexa_players | length > 0 and alexa_chime_enabled and sounds_allowed }}"
+    then:
+      - action: media_player.play_media
+        target:
+          entity_id: !input alexa_players
+        data:
+          media_content_type: sound
+          media_content_id: "{{ alexa_sound }}"
+        continue_on_error: true
+
+  # 🔔 AWTRIX NG pre-alert melody (sound only, no text)
+  - if:
+      - condition: template
+        value_template: "{{ awtrix_pre_chime and awtrix_prefixes | length > 0 }}"
+    then:
+      - repeat:
+          for_each: "{{ awtrix_prefixes }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "{{ repeat.item | trim | regex_replace('/+$', '') }}/cmd/audio/play"
+                payload: "{{ {'rtttl': awtrix_rtttl | trim} | to_json }}"
+                qos: 0
+                retain: false
+              continue_on_error: true
+
+  # ⏰ Wait for the chime lead time, then show the headline
+  - if:
+      - condition: template
+        value_template: >-
+          {{ chime_lead_time | int > 0 and (awtrix_pre_chime or
+             (alexa_players | length > 0 and alexa_chime_enabled and sounds_allowed)) }}
+    then:
+      - delay:
+          seconds: "{{ chime_lead_time | int }}"
+
+  # 💡 Lights and WLED preset
+  - if:
+      - condition: template
+        value_template: "{{ lights | length > 0 }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: !input lights
+        continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ wled_preset_select | length > 0 and wled_preset_option | trim | length > 0 }}"
+    then:
+      - action: select.select_option
+        target:
+          entity_id: !input wled_preset_select
+        data:
+          option: "{{ wled_preset_option | trim }}"
+        continue_on_error: true
+
+  # 🕹️ AWTRIX NG notification on every clock
+  - if:
+      - condition: template
+        value_template: "{{ awtrix_enabled and awtrix_prefixes | length > 0 }}"
+    then:
+      - repeat:
+          for_each: "{{ awtrix_prefixes }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "{{ repeat.item | trim | regex_replace('/+$', '') }}/cmd/notify"
+                payload: "{{ awtrix_payload | to_json if awtrix_payload is mapping else awtrix_payload }}"
+                qos: 0
+                retain: false
+              continue_on_error: true
+
+  # 📢 Alexa reads the headline aloud
+  - if:
+      - condition: template
+        value_template: "{{ alexa_players | length > 0 and alexa_announce_enabled and sounds_allowed }}"
+    then:
+      - action: notify.alexa_media
+        data:
+          message: "{{ alexa_announce_intro }} {{ headline }}"
+          target: "{{ alexa_players }}"
+          data:
+            type: announce
+        continue_on_error: true
