@@ -1,0 +1,157 @@
+blueprint:
+  name: AWTRIX NG Wetter-Overlay
+  description: >
+    Setzt den globalen Overlay-Effekt (Regen, Schnee, Gewitter, ...) einer oder
+    mehrerer AWTRIX-NG-Uhren passend zum Zustand einer Wetter-Entität.
+    Für jeden Wetterzustand kannst du festlegen, welches Overlay genutzt wird
+    ("Aus" = kein Effekt). Optional lässt sich ein Frost-Effekt bei klarem
+    Wetter und niedriger Temperatur aktivieren.
+
+
+    Voraussetzung: MQTT-Integration in Home Assistant, Home Assistant 2024.10
+    oder neuer.
+  domain: automation
+  author: benjenzareth
+  input:
+    general:
+      name: Allgemein
+      icon: mdi:clock-digital
+      input:
+        clocks:
+          name: AWTRIX-Uhren (MQTT-Präfix)
+          description: >
+            MQTT-Präfix jeder Uhr, die das Overlay erhalten soll
+            (AWTRIX-Weboberfläche → Einstellungen → MQTT → "Prefix"),
+            z. B. tc-002. Mehrere Uhren können nacheinander eingetragen werden.
+          default:
+            - tc-002
+          selector:
+            text:
+              multiple: true
+        weather_entity:
+          name: Wetter-Entität
+          description: Die Wetter-Entität (weather.*), deren Zustand ausgewertet wird.
+          selector:
+            entity:
+              domain: weather
+    overlays:
+      name: Overlay pro Wetterzustand
+      icon: mdi:weather-partly-rainy
+      description: Welches Overlay soll bei welchem Wetter laufen?
+      input:
+        overlay_rainy:
+          name: Regnerisch (rainy)
+          default: drizzle
+          selector: &overlay_selector
+            select:
+              mode: dropdown
+              options:
+                - label: Aus (kein Effekt)
+                  value: clear
+                - label: Schnee
+                  value: snow
+                - label: Regen
+                  value: rain
+                - label: Nieselregen
+                  value: drizzle
+                - label: Sturm
+                  value: storm
+                - label: Gewitter
+                  value: thunder
+                - label: Frost
+                  value: frost
+        overlay_pouring:
+          name: Starkregen (pouring)
+          default: rain
+          selector: *overlay_selector
+        overlay_snowy:
+          name: Schnee, Schneeregen, Hagel (snowy, snowy-rainy, hail)
+          default: snow
+          selector: *overlay_selector
+        overlay_lightning:
+          name: Gewitter (lightning)
+          default: thunder
+          selector: *overlay_selector
+        overlay_lightning_rainy:
+          name: Gewitter mit Regen (lightning-rainy)
+          default: storm
+          selector: *overlay_selector
+        overlay_other:
+          name: Alle anderen Zustände (sonnig, bewölkt, Nebel, ...)
+          default: clear
+          selector: *overlay_selector
+    frost_section:
+      name: Frost
+      icon: mdi:snowflake-thermometer
+      collapsed: true
+      input:
+        frost_enabled:
+          name: Frost-Overlay aktivieren
+          description: >
+            Nutzt das Frost-Overlay, wenn für den aktuellen Zustand sonst kein
+            Effekt laufen würde und die Temperatur der Wetter-Entität unter der
+            Schwelle liegt.
+          default: false
+          selector:
+            boolean:
+        frost_threshold:
+          name: Frost-Schwelle
+          default: 0
+          selector:
+            number:
+              min: -30
+              max: 10
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: box
+
+mode: restart
+
+variables:
+  clocks: !input clocks
+  weather_entity: !input weather_entity
+  o_rainy: !input overlay_rainy
+  o_pouring: !input overlay_pouring
+  o_snowy: !input overlay_snowy
+  o_lightning: !input overlay_lightning
+  o_lightning_rainy: !input overlay_lightning_rainy
+  o_other: !input overlay_other
+  frost_enabled: !input frost_enabled
+  frost_threshold: !input frost_threshold
+  condition: "{{ states(weather_entity) }}"
+  temp: "{{ state_attr(weather_entity, 'temperature') | float(99) }}"
+  overlay: >
+    {% set m = {
+      'rainy': o_rainy,
+      'pouring': o_pouring,
+      'snowy': o_snowy,
+      'snowy-rainy': o_snowy,
+      'hail': o_snowy,
+      'lightning': o_lightning,
+      'lightning-rainy': o_lightning_rainy
+    } %}
+    {% set o = m.get(condition, o_other) %}
+    {% if frost_enabled and o == 'clear' and temp <= frost_threshold | float(0) %}
+      frost
+    {% else %}
+      {{ o }}
+    {% endif %}
+
+triggers:
+  - trigger: state
+    entity_id: !input weather_entity
+  - trigger: homeassistant
+    event: start
+
+conditions:
+  - condition: template
+    value_template: "{{ condition not in ['unavailable', 'unknown'] }}"
+
+actions:
+  - repeat:
+      for_each: !input clocks
+      sequence:
+        - action: mqtt.publish
+          data:
+            topic: "{{ repeat.item | trim }}/settings"
+            payload: "{{ {'overlay': overlay | trim} | tojson }}"
