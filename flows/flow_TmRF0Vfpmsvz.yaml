@@ -8,8 +8,8 @@ blueprint:
     Wetter und niedriger Temperatur aktivieren.
 
 
-    Voraussetzung: MQTT-Integration in Home Assistant, Home Assistant 2024.10
-    oder neuer.
+    Für AWTRIX NG (Befehl <Präfix>/cmd/display). Voraussetzung:
+    MQTT-Integration in Home Assistant, Home Assistant 2024.10 oder neuer.
   domain: automation
   author: benjenzareth
   input:
@@ -118,7 +118,7 @@ variables:
   o_other: !input overlay_other
   frost_enabled: !input frost_enabled
   frost_threshold: !input frost_threshold
-  condition: "{{ states(weather_entity) }}"
+  weather_state: "{{ states(weather_entity) }}"
   temp: "{{ state_attr(weather_entity, 'temperature') | float(99) }}"
   overlay: >
     {% set m = {
@@ -130,7 +130,7 @@ variables:
       'lightning': o_lightning,
       'lightning-rainy': o_lightning_rainy
     } %}
-    {% set o = m.get(condition, o_other) %}
+    {% set o = m.get(weather_state, o_other) %}
     {% if frost_enabled and o == 'clear' and temp <= frost_threshold | float(0) %}
       frost
     {% else %}
@@ -145,7 +145,7 @@ triggers:
 
 conditions:
   - condition: template
-    value_template: "{{ condition not in ['unavailable', 'unknown'] }}"
+    value_template: "{{ weather_state not in ['unavailable', 'unknown'] }}"
 
 actions:
   - repeat:
@@ -153,5 +153,6 @@ actions:
       sequence:
         - action: mqtt.publish
           data:
-            topic: "{{ repeat.item | trim }}/settings"
-            payload: "{{ {'overlay': overlay | trim} | tojson }}"
+            topic: "{{ repeat.item | trim }}/cmd/display"
+            payload: >-
+              {{ {'overlay': (none if overlay | trim == 'clear' else overlay | trim)} | tojson }}
