@@ -8,8 +8,10 @@ blueprint:
     Wetter und niedriger Temperatur aktivieren.
 
 
-    Für AWTRIX NG (Befehl <Präfix>/cmd/display). Voraussetzung:
-    MQTT-Integration in Home Assistant, Home Assistant 2024.10 oder neuer.
+    Für AWTRIX NG (z. B. Ulanzi TC001 oder TC002), Befehl <Präfix>/cmd/display.
+    Optional nur bei eingeschaltetem Display und mit eigenem Temperatursensor
+    für den Frost-Effekt. Voraussetzung: MQTT-Integration in Home Assistant,
+    Home Assistant 2024.10 oder neuer.
   domain: automation
   author: benjenzareth
   input:
@@ -21,10 +23,10 @@ blueprint:
           name: AWTRIX-Uhren (MQTT-Präfix)
           description: >
             MQTT-Präfix jeder Uhr, die das Overlay erhalten soll
-            (AWTRIX-Weboberfläche → Einstellungen → MQTT → "Prefix"),
-            z. B. tc-002. Mehrere Uhren können nacheinander eingetragen werden.
+            (so wie in der AWTRIX-Weboberfläche unter MQTT eingestellt),
+            z. B. awtrixNG. Mehrere Uhren können nacheinander eingetragen werden.
           default:
-            - tc-002
+            - awtrixNG
           selector:
             text:
               multiple: true
@@ -34,6 +36,45 @@ blueprint:
           selector:
             entity:
               domain: weather
+        temp_entity:
+          name: Temperatursensor (optional)
+          description: >
+            Eigener Außentemperatursensor für den Frost-Effekt. Leer lassen,
+            dann wird die Temperatur der Wetter-Entität verwendet.
+          default: ""
+          selector:
+            entity:
+              domain: sensor
+              device_class: temperature
+        matrix_entity:
+          name: Display-Entität der Uhr (optional)
+          description: >
+            Die Licht-Entität "Matrix" der Uhr (Home-Assistant-Discovery der
+            AWTRIX NG). Ist sie angegeben, wird das Overlay nur gesetzt, solange
+            das Display eingeschaltet ist. Leer lassen = immer setzen.
+          default: ""
+          selector:
+            entity:
+              domain: light
+        refresh_minutes:
+          name: Erneut senden
+          description: >
+            Das Overlay wird bei jeder Änderung der Wetter-Entität gesendet und
+            zusätzlich in diesem Abstand, damit auch ein Neustart der Uhr oder
+            ein wieder eingeschaltetes Display den Effekt zurückbekommt.
+          default: "/15"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Alle 5 Minuten
+                  value: "/5"
+                - label: Alle 15 Minuten
+                  value: "/15"
+                - label: Alle 30 Minuten
+                  value: "/30"
+                - label: Jede Stunde
+                  value: "/60"
     overlays:
       name: Overlay pro Wetterzustand
       icon: mdi:weather-partly-rainy
@@ -89,7 +130,7 @@ blueprint:
           name: Frost-Overlay aktivieren
           description: >
             Nutzt das Frost-Overlay, wenn für den aktuellen Zustand sonst kein
-            Effekt laufen würde und die Temperatur der Wetter-Entität unter der
+            Effekt laufen würde und die Temperatur (Sensor oder Wetter-Entität) unter der
             Schwelle liegt.
           default: false
           selector:
@@ -118,8 +159,15 @@ variables:
   o_other: !input overlay_other
   frost_enabled: !input frost_enabled
   frost_threshold: !input frost_threshold
+  temp_entity: !input temp_entity
+  matrix_entity: !input matrix_entity
   weather_state: "{{ states(weather_entity) }}"
-  temp: "{{ state_attr(weather_entity, 'temperature') | float(99) }}"
+  temp: >
+    {% if temp_entity %}
+      {{ states(temp_entity) | float(99) }}
+    {% else %}
+      {{ state_attr(weather_entity, 'temperature') | float(99) }}
+    {% endif %}
   overlay: >
     {% set m = {
       'rainy': o_rainy,
@@ -131,7 +179,7 @@ variables:
       'lightning-rainy': o_lightning_rainy
     } %}
     {% set o = m.get(weather_state, o_other) %}
-    {% if frost_enabled and o == 'clear' and temp <= frost_threshold | float(0) %}
+    {% if frost_enabled and o == 'clear' and temp | float(99) <= frost_threshold | float(0) %}
       frost
     {% else %}
       {{ o }}
@@ -140,12 +188,16 @@ variables:
 triggers:
   - trigger: state
     entity_id: !input weather_entity
+  - trigger: time_pattern
+    minutes: !input refresh_minutes
   - trigger: homeassistant
     event: start
 
 conditions:
   - condition: template
     value_template: "{{ weather_state not in ['unavailable', 'unknown'] }}"
+  - condition: template
+    value_template: "{{ matrix_entity == '' or is_state(matrix_entity, 'on') }}"
 
 actions:
   - repeat:
