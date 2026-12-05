@@ -11,22 +11,37 @@ blueprint:
     Für AWTRIX NG (z. B. Ulanzi TC001 oder TC002), Befehl <Präfix>/cmd/display.
     Optional nur bei eingeschaltetem Display und mit eigenem Temperatursensor
     für den Frost-Effekt. Voraussetzung: MQTT-Integration in Home Assistant,
-    Home Assistant 2024.10 oder neuer.
+    Home Assistant 2024.11 oder neuer.
   domain: automation
+  homeassistant:
+    min_version: 2024.11.0
   author: benjenzareth
   input:
     general:
       name: Allgemein
       icon: mdi:clock-digital
       input:
-        clocks:
-          name: AWTRIX-Uhren (MQTT-Präfix)
+        awtrix_devices:
+          name: AWTRIX-Uhren
           description: >
-            MQTT-Präfix jeder Uhr, die das Overlay erhalten soll
-            (so wie in der AWTRIX-Weboberfläche unter MQTT eingestellt),
-            z. B. awtrixNG. Mehrere Uhren können nacheinander eingetragen werden.
-          default:
-            - awtrixNG
+            Wähle die AWTRIX-NG-Uhren aus der Liste. Es werden nur Uhren
+            angezeigt, bei denen die Home-Assistant-Discovery aktiv ist. Der
+            MQTT-Präfix wird automatisch aus dem Sensor "MQTT prefix" der Uhr
+            gelesen.
+          default: []
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: mqtt
+                  manufacturer: Blueforcer
+        extra_prefixes:
+          name: Weitere MQTT-Präfixe (optional)
+          description: >
+            Nur für Uhren, die nicht in Home Assistant auftauchen: der
+            MQTT-Präfix aus den MQTT-Einstellungen der Uhr, bei leerem Feld
+            die 12-stellige Geräte-ID.
+          default: []
           selector:
             text:
               multiple: true
@@ -149,7 +164,8 @@ blueprint:
 mode: restart
 
 variables:
-  clocks: !input clocks
+  device_ids: !input awtrix_devices
+  extra_prefixes: !input extra_prefixes
   weather_entity: !input weather_entity
   o_rainy: !input overlay_rainy
   o_pouring: !input overlay_pouring
@@ -161,6 +177,18 @@ variables:
   frost_threshold: !input frost_threshold
   temp_entity: !input temp_entity
   matrix_entity: !input matrix_entity
+  targets: >-
+    {% set ns = namespace(found=[]) %}
+    {% for dev in device_ids %}
+      {% set hit = device_entities(dev) | select('search', 'mqtt_prefix') | list %}
+      {% if hit %}
+        {% set ns.found = ns.found + [states(hit[0])] %}
+      {% endif %}
+    {% endfor %}
+    {{ (ns.found + (extra_prefixes | list))
+       | map('trim')
+       | reject('in', ['', 'unknown', 'unavailable'])
+       | unique | list }}
   weather_state: "{{ states(weather_entity) }}"
   temp: >
     {% if temp_entity %}
@@ -201,10 +229,10 @@ conditions:
 
 actions:
   - repeat:
-      for_each: !input clocks
+      for_each: "{{ targets }}"
       sequence:
         - action: mqtt.publish
           data:
-            topic: "{{ repeat.item | trim }}/cmd/display"
+            topic: "{{ repeat.item }}/cmd/display"
             payload: >-
               {{ {'overlay': (none if overlay | trim == 'clear' else overlay | trim)} | tojson }}
