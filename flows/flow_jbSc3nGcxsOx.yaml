@@ -1,0 +1,195 @@
+blueprint:
+  name: "AWTRIX Electricity Prices 15m"
+  description: |
+    Shows the current electricity price and a color-coded six-hour graph on
+    AWTRIX NG. Each pixel represents one 15-minute interval, starting with the
+    current one. The graph continues past midnight when tomorrow's prices are
+    available.
+
+    ### Setup
+
+    1. Select one or more AWTRIX NG displays discovered through MQTT.
+    2. Select today's and tomorrow's 15-minute price sensors. Keep **Prices
+       Attribute** set to `prices` when using the Nord Pool examples.
+    3. Set **Unit** and **Multiplier** for the sensor values. For prices in
+       EUR/kWh, a multiplier of `100` displays cents per kWh. Set **Color Map**
+       thresholds in the display unit.
+    4. To use the default icon, download [54077.gif from LaMetric](https://developer.lametric.com/content/apps/icon_thumbs/54077.gif) and upload it
+       through **Icons → Add** in the AWTRIX NG web UI. Keep **Icon** set to `54077`.
+
+    The [README setup guide](https://github.com/Brunas/HomeAssistant#awtrix-electricity-prices)
+    includes the Nord Pool template sensors and the tariff macro.
+  domain: automation
+  author: "Brunas"
+  input:
+    awtrix:
+      name: AWTRIX Device
+      selector:
+        device:
+          integration: mqtt
+          manufacturer: Blueforcer
+          model: AWTRIX NG
+          multiple: true
+    prices_today:
+      name: Prices Today Sensor
+      selector:
+        entity:
+          domain: sensor
+    prices_tomorrow:
+      name: Prices Tomorrow Sensor
+      selector:
+        entity:
+          domain: sensor
+    price_attribute:
+      name: Prices Attribute
+      selector:
+        text: {}
+      default: "prices"
+    unit:
+      name: Unit
+      selector:
+        text: {}
+      default: "c"
+    unit_multiplier:
+      name: Multiplier
+      selector:
+        number:
+          min: 1
+          max: 1000
+      default: 100
+    color_matrix_json:
+      name: Color Map
+      selector:
+        text:
+          multiline: true
+      default: |
+        {
+          "0": "#00FF00",
+          "10": "#FFFF00",
+          "20": "#FF8000",
+          "40": "#FF0000"
+        }
+    message_duration:
+      name: Duration
+      selector:
+        number:
+          min: 0
+          max: 300
+          unit_of_measurement: sec
+          mode: slider
+      default: 15
+    icon:
+      name: Icon
+      description: Enter the filename of an icon installed on the clock, without its extension.
+      selector:
+        text: {}
+      default: "54077"
+
+mode: restart
+
+trigger:
+  - platform: time_pattern
+    minutes: "/15"
+  - platform: state
+    entity_id: !input prices_today
+  - platform: state
+    entity_id: !input prices_tomorrow
+  - platform: homeassistant
+    event: start
+
+variables:
+  today_id: !input prices_today
+  tomorrow_id: !input prices_tomorrow
+  multiplier: !input unit_multiplier
+  price_attr: !input price_attribute
+  color_map_raw: !input color_matrix_json
+  device_ids: !input awtrix
+  unit_text: !input unit
+  icon_id: !input icon
+  duration_time: !input message_duration
+
+  devices_topics: |-
+    {%- set ns = namespace(topics=[]) -%}
+    {%- for device_id in device_ids -%}
+      {%- set entity = device_entities(device_id) | select('match', '^sensor[.].+_mqtt_prefix$') | first | default(none) -%}
+      {%- set prefix = states(entity) | trim if entity and has_value(entity) else '' -%}
+      {%- if prefix -%}
+        {%- set ns.topics = ns.topics + [prefix ~ '/cmd/apps/pushed/electricity_prices'] -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.topics }}
+
+  final_payload: >-
+    {% set today_list = state_attr(today_id, price_attr) or [] %}
+    {% set tom_list = state_attr(tomorrow_id, price_attr) or [] %}
+    {% set full_list = today_list + tom_list %}
+
+    {% set current_idx = (now().hour * 4) + (now().minute // 15) | int %}
+
+    {% set raw_now = full_list[current_idx] if current_idx < full_list | length else 0 %}
+    {% set val_now = (raw_now.value if raw_now is mapping else raw_now) | float(0) %}
+    {% set price = (val_now * multiplier) | round(2) %}
+
+    {% set d = color_map_raw | from_json %}
+    {% set ns_c = namespace(items=[]) %}
+    {% for k, v in d.items() %}
+      {% set ns_c.items = ns_c.items + [{"p": k|float, "c": v}] %}
+    {% endfor %}
+    {% set colors = ns_c.items | sort(attribute='p') %}
+
+    {% set current_color = "#FFFFFF" %}
+    {% if colors | length > 0 %}
+      {% if price <= colors[0].p %}
+        {% set current_color = colors[0].c %}
+      {% elif price >= colors[-1].p %}
+        {% set current_color = colors[-1].c %}
+      {% else %}
+        {% set low = colors | selectattr('p', 'lt', price) | list | last %}
+        {% set high = colors | selectattr('p', 'ge', price) | list | first %}
+        {% set ratio = (price - low.p) / (high.p - low.p) %}
+        {% set c1 = low.c[1:] %}
+        {% set c2 = high.c[1:] %}
+        {% set r = (c1[0:2]|int(base=16) + ratio * (c2[0:2]|int(base=16) - c1[0:2]|int(base=16))) | int %}
+        {% set g = (c1[2:4]|int(base=16) + ratio * (c2[2:4]|int(base=16) - c1[2:4]|int(base=16))) | int %}
+        {% set b = (c1[4:6]|int(base=16) + ratio * (c2[4:6]|int(base=16) - c1[4:6]|int(base=16))) | int %}
+        {% set current_color = '#%02X%02X%02X' | format(r, g, b) %}
+      {% endif %}
+    {% endif %}
+
+    {% set ns_draw = namespace(pixels=[]) %}
+    {% for i in range(24) %}
+      {% set data_idx = current_idx + i %}
+      {% if data_idx < full_list | length %}
+        {% set raw_h = full_list[data_idx] %}
+        {% set h_val = (raw_h.value if raw_h is mapping else raw_h) | float(0) * multiplier %}
+        {% set h_color = colors[0].c if colors else "#FFFFFF" %}
+        {% if colors and h_val >= colors[-1].p %}
+          {% set h_color = colors[-1].c %}
+        {% else %}
+          {% set h_low = colors | selectattr('p', 'le', h_val) | list | last %}
+          {% set h_color = h_low.c if h_low is defined else h_color %}
+        {% endif %}
+        {% set ns_draw.pixels = ns_draw.pixels + [["pixel", 8 + i, 7, h_color]] %}
+      {% endif %}
+    {% endfor %}
+
+    {{ 
+      {
+        "text": price ~ unit_text,
+        "icon": icon_id | string,
+        "durationMs": (duration_time | float(0) * 1000) | int,
+        "textColor": current_color,
+        "textCase": "asTyped",
+        "lifetimeExpiry": "mark",
+        "draw": ns_draw.pixels
+      } | to_json
+    }}
+
+action:
+  - repeat:
+      for_each: "{{ devices_topics }}"
+      sequence:
+        - service: mqtt.publish
+          data:
+            topic: "{{ repeat.item }}"
+            payload: "{{ final_payload }}"
