@@ -83,7 +83,7 @@ blueprint:
       description: >-
         AWTRIX NG icon name, ID or PNG/JPEG URL (e.g. "snow"). Leave empty to
         use the weather sensor state as icon name.
-      default: "snow"
+      default: "snowy-3"
       selector:
         text:
     icon_width:
