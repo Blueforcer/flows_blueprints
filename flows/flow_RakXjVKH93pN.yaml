@@ -1,0 +1,613 @@
+##########
+# AWTRIX NG TC001 - Snow Forecast (10 days)
+#
+# Based on the "AWTRIX NG Rain Forecast" blueprint by Smart Home Junkie.
+##########
+#
+# HOW THIS WORKS
+# The 10-day snow forecast (open_meteo_snow, date -> cm) is sent to the clock as a
+# normal AWTRIX NG pushed app: the icon (8 x 8) on the left and the snow graph
+# in the remaining space of the 32 x 8 display, or the Custom Text when no snow
+# is expected in the next 10 days.
+#
+#   +--------+----------------------------+
+#   | Icon   |  Snow graph (10 days)      |
+#   | 8 x 8  |  or Custom Text            |
+#   +--------+----------------------------+
+#
+# MISSING ICONS
+# The blueprint listens for the clock's answer on <prefix>/cmd/apps/pushed/<app>/result.
+# If the clock reports a problem with the icon, the app is sent again without icon.
+##########
+
+blueprint:
+  name: AWTRIX NG TC001 Snow Forecast (10 Days)
+  description: >-
+    Shows a 10-day snow forecast from open_meteo_snow as a bar or line chart on
+    one or more Ulanzi TC001 displays (32 x 8) running AWTRIX NG while a toggle
+    helper is on, and removes the app again when the toggle goes off. Supports the
+    open_meteo_snow forecast mapping (date -> cm), with an optional fallback to
+    the Today / Tomorrow sensors. Built for the AWTRIX NG MQTT API.
+  domain: automation
+  homeassistant:
+    min_version: 2025.2.0
+  input:
+    awtrix_displays:
+      name: AWTRIX Displays
+      description: >-
+        Select the target Ulanzi TC001 displays running AWTRIX NG. Needs HA
+        discovery enabled on each device - the blueprint reads its MQTT prefix
+        from the "MQTT prefix" sensor.
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+              manufacturer: Blueforcer
+          multiple: true
+      default: []
+    extra_prefixes:
+      name: Extra MQTT prefixes
+      description: >-
+        Optional. MQTT topic prefixes of displays that are not in Home Assistant -
+        the mqttPrefix from their MQTT settings, or the 12-character device uid when
+        that field is empty. Commands go to <prefix>/cmd/apps/pushed/snow_forecast_10d.
+      selector:
+        text:
+          multiple: true
+      default: []
+    toggle_helper:
+      name: Toggle Helper
+      description: Select the Toggle Helper that will toggle the App on or off.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    snow_today_sensor:
+      name: Snow Today Sensor (open_meteo_snow)
+      description: >-
+        Expected Snowfall Today sensor containing the 10-day "forecast" mapping
+        attribute (date -> snowfall in cm). Days in the past are ignored.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    snow_attr_name:
+      name: Snow Forecast Attribute Name
+      description: Attribute on the Snow Today Sensor containing the forecast mapping/list.
+      default: "forecast"
+      selector:
+        text:
+    snow_tomorrow_sensor:
+      name: Snow Tomorrow Sensor (Optional Fallback)
+      description: Only used if the forecast attribute is missing.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    my_sensor:
+      name: Weather Sensor (Optional)
+      description: Optional weather entity whose state is used as icon name (only if Icon Name is empty).
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: weather
+    fixed_icon:
+      name: Icon Name (Optional)
+      description: >-
+        AWTRIX NG icon name, ID or PNG/JPEG URL (8 x 8), e.g. "snow". Leave empty to
+        use the weather sensor state as icon name, or to show no icon at all.
+      default: "snow"
+      selector:
+        text:
+    snow_scale_multiplier:
+      name: Chart Value Multiplier
+      description: >-
+        Multiplier applied to the snow values (cm) before rounding to integer
+        chart values, e.g. 10 for 0.1 cm precision, 1 for whole cm. Days below
+        half a step are treated as dry.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 1000
+          step: 1
+    graph_type:
+      name: Graph Type
+      description: Select bar chart or line chart.
+      selector:
+        select:
+          options:
+            - label: "Bar Chart"
+              value: "barChart"
+            - label: "Line Chart"
+              value: "lineChart"
+          mode: dropdown
+      default: "barChart"
+    graph_color:
+      name: Graph Color
+      description: The color of the bars or the line, and of the Custom Text.
+      selector:
+        color_rgb:
+      default: [160, 220, 255]
+    autoscale:
+      name: Autoscale
+      description: >-
+        On: the graph scales to the highest value, so a light snowfall still fills
+        the graph. Off: a fixed scale from 0 to Fixed Chart Maximum.
+      selector:
+        boolean:
+      default: true
+    chart_max_cm:
+      name: Fixed Chart Maximum (cm)
+      description: >-
+        Snowfall per day in cm that fills the graph completely. Only used when
+        Autoscale is off.
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+      default: 10
+    my_text:
+      name: Custom Text
+      description: Text to show when no snow is expected in the next 10 days.
+      selector:
+        text:
+      default: "No snow"
+    bottom_font:
+      name: Font
+      description: The font of the Custom Text (shown when no snow is expected).
+      selector:
+        select:
+          options:
+            - label: "Small (default)"
+              value: "small"
+            - label: "Large"
+              value: "large"
+            - label: "Matrix Light 6"
+              value: "matrix-light6"
+            - label: "Matrix Light 6x"
+              value: "matrix-light6x"
+            - label: "Matrix Light 8"
+              value: "matrix-light8"
+            - label: "Matrix Light 8x"
+              value: "matrix-light8x"
+            - label: "Matrix Light 8x6"
+              value: "matrix-light8x6"
+            - label: "Matrix Chunky 6"
+              value: "matrix-chunky6"
+            - label: "Matrix Chunky 6x"
+              value: "matrix-chunky6x"
+            - label: "Matrix Chunky 8"
+              value: "matrix-chunky8"
+            - label: "Matrix Chunky 8x"
+              value: "matrix-chunky8x"
+            - label: "Matrix Chunky 8x6"
+              value: "matrix-chunky8x6"
+          mode: dropdown
+      default: "small"
+    show_rainbow:
+      name: Rainbow Colors
+      description: Show the graph and the Custom Text in Rainbow colors. Overrides the Graph Color.
+      selector:
+        boolean:
+      default: false
+
+    layout_section:
+      name: Layout options
+      icon: mdi:view-dashboard-outline
+      collapsed: true
+      input:
+        text_align:
+          name: Text Alignment
+          description: Horizontal position of the Custom Text while it stands still.
+          selector:
+            select:
+              options:
+                - label: "Left"
+                  value: "start"
+                - label: "Center"
+                  value: "center"
+                - label: "Right"
+                  value: "end"
+              mode: dropdown
+          default: "start"
+        text_case:
+          name: Text Case
+          description: Select how you would like your text to display.
+          selector:
+            select:
+              options:
+                - label: "Use global setting"
+                  value: "inherit"
+                - label: "Force Uppercase"
+                  value: "upper"
+                - label: "Show as you entered it"
+                  value: "asTyped"
+              mode: dropdown
+          default: "inherit"
+        background_color:
+          name: Background Color
+          description: Ignored when the Background Gradient is on or an Effect is selected.
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        use_gradient:
+          name: Background Gradient
+          description: Vertical gradient from Gradient Top Color to Gradient Bottom Color. Ignored when an Effect is selected.
+          selector:
+            boolean:
+          default: false
+        gradient_top:
+          name: Gradient Top Color
+          selector:
+            color_rgb:
+          default: [0, 15, 45]
+        gradient_bottom:
+          name: Gradient Bottom Color
+          selector:
+            color_rgb:
+          default: [0, 0, 0]
+        effect:
+          name: Effect
+          description: Select a background effect (optional). Replaces the Background Color.
+          selector:
+            select:
+              options:
+                - label: "None"
+                  value: ""
+                - label: "BrickBreaker"
+                  value: "BrickBreaker"
+                - label: "Checkerboard"
+                  value: "Checkerboard"
+                - label: "ColorWaves"
+                  value: "ColorWaves"
+                - label: "Fade"
+                  value: "Fade"
+                - label: "Fireworks"
+                  value: "Fireworks"
+                - label: "LookingEyes"
+                  value: "LookingEyes"
+                - label: "Matrix"
+                  value: "Matrix"
+                - label: "MovingLine"
+                  value: "MovingLine"
+                - label: "PingPong"
+                  value: "PingPong"
+                - label: "Pacifica"
+                  value: "Pacifica"
+                - label: "Plasma"
+                  value: "Plasma"
+                - label: "PlasmaCloud"
+                  value: "PlasmaCloud"
+                - label: "Radar"
+                  value: "Radar"
+                - label: "Ripple"
+                  value: "Ripple"
+                - label: "Snake"
+                  value: "Snake"
+                - label: "SwirlIn"
+                  value: "SwirlIn"
+                - label: "SwirlOut"
+                  value: "SwirlOut"
+                - label: "TheaterChase"
+                  value: "TheaterChase"
+                - label: "TwinklingStars"
+                  value: "TwinklingStars"
+              mode: dropdown
+          default: ""
+
+    advanced_section:
+      name: Advanced options
+      icon: mdi:cog
+      collapsed: true
+      input:
+        repeat:
+          name: Repeat
+          description: >-
+            How many times a scrolling text runs through before the app ends.
+            0 turns it off and the duration is used instead.
+          default: "0"
+        duration:
+          name: Duration (in seconds)
+          description: Sets how long the app should be displayed. 0 is global app time.
+          default: "0"
+        lifetime:
+          name: Lifetime (in seconds)
+          description: >-
+            How long the app stays alive before it is removed from the app cycle
+            automatically. 0 is infinite lifetime.
+          default: "0"
+        lifetime_expiry:
+          name: On lifetime expiry
+          description: >-
+            What happens when the lifetime runs out. "Remove" drops the app from the
+            rotation, "Mark" keeps it and draws a dark red frame around it.
+          selector:
+            select:
+              options:
+                - label: "Remove the app"
+                  value: "remove"
+                - label: "Mark the app as stale"
+                  value: "mark"
+              mode: dropdown
+          default: "remove"
+        switch_to_app:
+          name: Switch to app on value change
+          description: Should the clock switch to the app immediately when the forecast changes?
+          selector:
+            boolean:
+          default: false
+        scroll:
+          name: Scroll the text?
+          description: Lets a text that does not fit move through the display.
+          selector:
+            boolean:
+          default: true
+        scrollspeed:
+          name: Scroll Speed Percentage
+          description: Modifies the scrollspeed. You need to enter a percentage value.
+          selector:
+            number:
+              mode: slider
+              min: 0
+              max: 200
+          default: 100
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input toggle_helper
+    to: "on"
+    id: "On"
+  - trigger: state
+    entity_id: !input toggle_helper
+    to: "off"
+    id: "Off"
+  # No attribute set: also fires when only the forecast attribute changes.
+  - trigger: state
+    entity_id: !input snow_today_sensor
+    id: Changes
+    for:
+      seconds: 2
+
+variables:
+  device_ids: !input awtrix_displays
+  extra_prefixes: !input extra_prefixes
+  snow_today_sensor: !input snow_today_sensor
+  snow_tomorrow_sensor: !input snow_tomorrow_sensor
+  snow_attr_name: !input snow_attr_name
+  my_sensor: !input my_sensor
+  fixed_icon: !input fixed_icon
+  snow_scale_multiplier: !input snow_scale_multiplier
+  graph_type: !input graph_type
+  graph_color: !input graph_color
+  autoscale: !input autoscale
+  chart_max_cm: !input chart_max_cm
+  my_text: !input my_text
+  bottom_font: !input bottom_font
+  show_rainbow: !input show_rainbow
+  text_align: !input text_align
+  text_case: !input text_case
+  background_color: !input background_color
+  use_gradient: !input use_gradient
+  gradient_top: !input gradient_top
+  gradient_bottom: !input gradient_bottom
+  effect: !input effect
+  my_repeat: !input repeat
+  my_duration: !input duration
+  my_lifetime: !input lifetime
+  lifetime_expiry: !input lifetime_expiry
+  switch_to_app: !input switch_to_app
+  scrolling: !input scroll
+  scroll_speed: !input scrollspeed
+  app_name: "snow_forecast_10d"
+  targets: >-
+    {% set ns = namespace(t=[]) %}
+    {% for device_id in device_ids %}
+      {% set found = device_entities(device_id) | select('search', 'mqtt_prefix') | list %}
+      {% if found %}
+        {% set ns.t = ns.t + [states(found[0])] %}
+      {% endif %}
+    {% endfor %}
+    {% set ns.t = ns.t + (extra_prefixes | list) %}
+    {{ ns.t | map('trim') | reject('in', ['', 'unknown', 'unavailable']) | unique | list }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: "Off"
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                # An empty payload on cmd/apps/pushed/<name> deletes the app.
+                - action: mqtt.publish
+                  data:
+                    qos: 0
+                    retain: false
+                    topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                    payload: ""
+    default:
+      - condition: state
+        entity_id: !input toggle_helper
+        state: "on"
+      # No data (restart, API outage): do not show a false "no snow".
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: !input snow_today_sensor
+            state:
+              - unavailable
+              - unknown
+      - variables:
+          attr_name: "{{ snow_attr_name | string | trim }}"
+          raw_attr: "{{ state_attr(snow_today_sensor, attr_name) or state_attr(snow_today_sensor, 'forecast') }}"
+          mult: "{{ snow_scale_multiplier | float(10) }}"
+          # Next 10 days (today and later) in cm * multiplier, rounded.
+          snow_raw: >-
+            {% set today = now().strftime('%Y-%m-%d') %}
+            {% set ns = namespace(vals=[]) %}
+            {% if raw_attr is mapping %}
+              {% for date_key, val in raw_attr | dictsort %}
+                {% if (ns.vals | length) < 10 and (date_key | string)[:10] >= today %}
+                  {% set ns.vals = ns.vals + [((val | float(0)) * mult) | round(0) | int] %}
+                {% endif %}
+              {% endfor %}
+            {% elif raw_attr is sequence and raw_attr is not string %}
+              {% for item in raw_attr %}
+                {% set dk = ((item.datetime | default(item.date | default(''))) if item is mapping else '') | string %}
+                {% if (ns.vals | length) < 10 and (dk == '' or dk[:10] >= today) %}
+                  {% set v = (item.snowfall | default(item.snow | default(item.precipitation | default(0)))) | float(0) if item is mapping else (item | float(0)) %}
+                  {% set ns.vals = ns.vals + [((v * mult) | round(0) | int)] %}
+                {% endif %}
+              {% endfor %}
+            {% else %}
+              {% set d0 = (states(snow_today_sensor) | float(0)) * mult %}
+              {% set d1 = ((states(snow_tomorrow_sensor) | float(0)) * mult) if (snow_tomorrow_sensor | string | trim) not in ['', 'None', 'unknown', 'unavailable'] else 0 %}
+              {% set ns.vals = [d0 | round(0) | int, d1 | round(0) | int] %}
+            {% endif %}
+            {% for _ in range([0, 10 - (ns.vals | length)] | max) %}
+              {% set ns.vals = ns.vals + [0] %}
+            {% endfor %}
+            {{ ns.vals[:10] }}
+          snow_10d: "{{ snow_raw | from_json if snow_raw is string else snow_raw }}"
+          is_dry: "{{ (snow_10d | sum) <= 0 }}"
+          icon_name: >-
+            {% set fi = fixed_icon | string | trim %}
+            {% if fi not in ['', 'None'] %}
+              {{ fi }}
+            {% elif (my_sensor | string | trim) not in ['', 'None', 'unknown', 'unavailable'] %}
+              {{ states(my_sensor) }}
+            {% else %}
+              ""
+            {% endif %}
+          # The display is 8 pixels high: with Autoscale off the values are scaled to 0 - 8.
+          chart_data: >-
+            {% set cap = [((chart_max_cm | float(10)) * mult), 1] | max %}
+            {% set ns = namespace(d=[]) %}
+            {% for v in snow_10d %}
+              {% set ns.d = ns.d + [[((v * 8 / cap) | round(0) | int), 8] | min] %}
+            {% endfor %}
+            {{ snow_10d if autoscale else ns.d }}
+          # The pushed app of the clock.
+          app_payload: >-
+            {% set icons_on = true %}
+            {% set p = {'chartAutoscale': autoscale,
+                 'chartColor': 'palette' if show_rainbow else graph_color,
+                 'text': my_text | string if is_dry else '',
+                 'textColor': 'palette' if show_rainbow else graph_color,
+                 'font': bottom_font, 'textAlign': text_align, 'textCase': text_case,
+                 'scroll': 'static' if not scrolling else {'speed': scroll_speed | int(100)},
+                 'repeat': my_repeat | int(0), 'durationMs': (my_duration | int(0)) * 1000,
+                 'lifetimeMs': (my_lifetime | int(0)) * 1000, 'lifetimeExpiry': lifetime_expiry} %}
+            {% if icons_on and (icon_name | string | trim not in ['', 'None', 'unknown', 'unavailable']) %}
+              {% set p = dict(p, icon=icon_name | string | trim) %}
+            {% endif %}
+            {% if not is_dry %}{% set p = dict(p, **{graph_type: chart_data}) %}{% endif %}
+            {% if show_rainbow %}{% set p = dict(p, palette='Rainbow') %}{% endif %}
+            {% if effect | string | trim != '' %}
+              {% set p = dict(p, effect=effect) %}
+            {% elif use_gradient %}
+              {# Vertical gradient as draw commands on the 32 x 8 grid: one line per row,
+                 drawn behind the graph, the text and the icon. #}
+              {% set g = namespace(cmds=[]) %}
+              {% for y in range(8) %}
+                {% set row = namespace(rgb=[]) %}
+                {% for i in [0, 1, 2] %}
+                  {% set row.rgb = row.rgb + [(gradient_top[i] + (gradient_bottom[i] - gradient_top[i]) * y / 7) | round(0) | int] %}
+                {% endfor %}
+                {% set g.cmds = g.cmds + [['line', 0, y, 31, y, row.rgb]] %}
+              {% endfor %}
+              {% set p = dict(p, backgroundColor=[0, 0, 0], draw=g.cmds, textInFront=true) %}
+            {% else %}
+              {% set p = dict(p, backgroundColor=background_color) %}
+            {% endif %}
+            {{ p }}
+          # The same app without icon, sent when the clock reports a problem with the icon.
+          app_payload_no_icon: >-
+            {% set icons_on = false %}
+            {% set p = {'chartAutoscale': autoscale,
+                 'chartColor': 'palette' if show_rainbow else graph_color,
+                 'text': my_text | string if is_dry else '',
+                 'textColor': 'palette' if show_rainbow else graph_color,
+                 'font': bottom_font, 'textAlign': text_align, 'textCase': text_case,
+                 'scroll': 'static' if not scrolling else {'speed': scroll_speed | int(100)},
+                 'repeat': my_repeat | int(0), 'durationMs': (my_duration | int(0)) * 1000,
+                 'lifetimeMs': (my_lifetime | int(0)) * 1000, 'lifetimeExpiry': lifetime_expiry} %}
+            {% if icons_on and (icon_name | string | trim not in ['', 'None', 'unknown', 'unavailable']) %}
+              {% set p = dict(p, icon=icon_name | string | trim) %}
+            {% endif %}
+            {% if not is_dry %}{% set p = dict(p, **{graph_type: chart_data}) %}{% endif %}
+            {% if show_rainbow %}{% set p = dict(p, palette='Rainbow') %}{% endif %}
+            {% if effect | string | trim != '' %}
+              {% set p = dict(p, effect=effect) %}
+            {% elif use_gradient %}
+              {# Vertical gradient as draw commands on the 32 x 8 grid: one line per row,
+                 drawn behind the graph, the text and the icon. #}
+              {% set g = namespace(cmds=[]) %}
+              {% for y in range(8) %}
+                {% set row = namespace(rgb=[]) %}
+                {% for i in [0, 1, 2] %}
+                  {% set row.rgb = row.rgb + [(gradient_top[i] + (gradient_bottom[i] - gradient_top[i]) * y / 7) | round(0) | int] %}
+                {% endfor %}
+                {% set g.cmds = g.cmds + [['line', 0, y, 31, y, row.rgb]] %}
+              {% endfor %}
+              {% set p = dict(p, backgroundColor=[0, 0, 0], draw=g.cmds, textInFront=true) %}
+            {% else %}
+              {% set p = dict(p, backgroundColor=background_color) %}
+            {% endif %}
+            {{ p }}
+      - repeat:
+          for_each: "{{ targets }}"
+          sequence:
+            # Send the app and listen for the clock's answer at the same time. When the
+            # clock reports a problem with the icon, send the app again without icon.
+            - parallel:
+                - sequence:
+                    - wait_for_trigger:
+                        - trigger: mqtt
+                          topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name ~ '/result' }}"
+                      timeout:
+                        seconds: 3
+                      continue_on_timeout: true
+                    - if:
+                        - condition: template
+                          value_template: >-
+                            {% set t = wait.trigger %}
+                            {% set j = t.payload_json if t is not none else none %}
+                            {{ j is mapping and j.ok is defined and not j.ok
+                               and 'icon' in ((j.error | default({})).field | default('') | string) }}
+                      then:
+                        - action: mqtt.publish
+                          data:
+                            qos: 0
+                            retain: false
+                            topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                            payload: "{{ app_payload_no_icon | tojson }}"
+                - sequence:
+                    - delay:
+                        milliseconds: 250
+                    - action: mqtt.publish
+                      data:
+                        qos: 0
+                        retain: false
+                        topic: "{{ repeat.item ~ '/cmd/apps/pushed/' ~ app_name }}"
+                        payload: "{{ app_payload | tojson }}"
+                    # Switch to the app when the toggle goes on, or on a value change if wanted.
+                    - if:
+                        - condition: template
+                          value_template: "{{ trigger.id == 'On' or switch_to_app == true }}"
+                      then:
+                        - action: mqtt.publish
+                          data:
+                            qos: 0
+                            retain: false
+                            topic: "{{ repeat.item ~ '/cmd/apps/switch' }}"
+                            payload: "{{ app_name }}"
