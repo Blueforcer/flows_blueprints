@@ -1,0 +1,77 @@
+blueprint:
+  name: Prusa CORE One • AWTRIX NG print monitor
+  description: >-
+    Sends local printer status to AlxBcr's Prusa CORE One monitor for the TC002.
+    Install the Berry script as well. Use a shared MQTT broker and a distinct
+    topic per printer. Requires the raw PrusaLink state, numeric progress in
+    percent and an estimated completion timestamp. No printer commands.
+  domain: automation
+  author: AlxBcr
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    printer_status:
+      name: Printer status
+      description: PrusaLink status sensor with raw states such as printing and paused.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    percent_sensor:
+      name: Print progress
+      description: Percentage from 0 to 100.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    finish_sensor:
+      name: Estimated finish time
+      description: Use a timestamp sensor, not the remaining duration.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: timestamp
+    mqtt_topic:
+      name: MQTT topic
+      description: Match the topic in the Berry app settings. Do not use wildcards.
+      default: awtrix/prusa/status
+      selector:
+        text: {}
+mode: restart
+triggers:
+  - trigger: state
+    entity_id:
+      - !input printer_status
+      - !input percent_sensor
+      - !input finish_sensor
+    to: null
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    minutes: "/1"
+variables:
+  printer_id: !input printer_status
+  progress_id: !input percent_sensor
+  finish_id: !input finish_sensor
+  channel: !input mqtt_topic
+conditions:
+  - condition: template
+    value_template: "{{ channel | trim != '' and '+' not in channel and '#' not in channel }}"
+actions:
+  - action: mqtt.publish
+    data:
+      topic: !input mqtt_topic
+      retain: false
+      qos: 0
+      payload: >-
+        {% set st = states(printer_id) | lower %}
+        {% set p = states(progress_id) | float(none) %}
+        {% set eta = as_timestamp(states(finish_id), none) %}
+        {% set ts = as_timestamp(now()) %}
+        {% set valid = st == 'printing' and eta is not none and eta >= ts - 60 %}
+        {% set age = [0, (ts - as_timestamp(states[printer_id].last_changed)) | int] | max if st == 'finished' else 0 %}
+        {{ dict(state=st, progress=(p | int if p is not none and 0 <= p <= 100 else -1),
+          finish=(eta | timestamp_custom('%H:%M', true) if valid else ''),
+          minutes=([0, ((eta-ts)/60) | round(0,'ceil') | int] | max if valid else -1),
+          age=age) | to_json }}
